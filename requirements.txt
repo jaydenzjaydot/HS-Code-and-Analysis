@@ -1,0 +1,45 @@
+# HS Code Analysis System - Requirements
+# Python 3.9+
+
+# Core Data Analysis
+pandas>=2.0.0
+numpy>=1.24.0
+
+# Database
+# sqlite3 is built into Python, no need to install
+
+# Data Visualization
+matplotlib>=3.7.0
+seaborn>=0.12.0
+
+# Excel File Handling
+openpyxl>=3.1.0
+xlsxwriter>=3.1.0
+
+# GUI (Tkinter is built into Python)
+# No additional packages needed for Tkinter
+
+# Utilities
+python-dateutil>=2.8.0
+
+# Optional: For advanced features
+# Uncomment if you want to use these features
+
+# Web scraping (for fetching tariff data)
+ requests>=2.31.0
+ beautifulsoup4>=4.12.0
+
+# Machine Learning (for advanced analytics)
+ scikit-learn>=1.3.0
+
+# Time series forecasting
+ statsmodels>=0.14.0
+
+# Interactive visualizations
+ plotly>=5.17.0
+
+# PDF handling
+ PyPDF2>=3.0.0
+
+# API integration
+# requests>=2.31.0

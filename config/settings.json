@@ -1,0 +1,34 @@
+{
+  "database": {
+    "path": "hs_codes.db",
+    "backup_enabled": true,
+    "backup_frequency": "daily"
+  },
+  "reports": {
+    "output_directory": "output/reports",
+    "default_format": "xlsx",
+    "auto_generate": false
+  },
+  "analytics": {
+    "chart_style": "seaborn",
+    "save_charts": true,
+    "chart_format": "png",
+    "dpi": 300
+  },
+  "currency": {
+    "base_currency": "USD",
+    "update_frequency": "daily",
+    "api_enabled": false
+  },
+  "risk": {
+    "high_value_threshold": 10000,
+    "high_risk_threshold": 70,
+    "auto_flag": true
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "logs/hs_code_system.log",
+    "max_size": "10MB",
+    "backup_count": 5
+  }
+}
