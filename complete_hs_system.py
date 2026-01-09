@@ -145,6 +145,35 @@ class CurrencyConverter:
             'CAD': 1.36,
             'MXN': 17.08
         }
+        self.base_currency = 'USD'
+    
+    def convert(self, amount: float, from_curr: str, to_curr: str = 'USD') -> float:
+        """
+        Convert between currencies
+        Excel equivalent: =amount * VLOOKUP(from) / VLOOKUP(to)
+        """
+        try:
+            from_rate = self.rates.get(from_curr.upper(), 1.0)
+            to_rate = self.rates.get(to_curr.upper(), 1.0)
+            
+            # Convert to base currency first, then to target
+            usd_amount = amount / from_rate
+            converted = usd_amount * to_rate
+            
+            logger.info(f"Converted {amount} {from_curr} to {converted:.2f} {to_curr}")
+            return round(converted, 2)
+        except Exception as e:
+            logger.error(f"Currency conversion error: {e}")
+            return amount
+    
+    def get_rate(self, currency: str) -> float:
+        """Get exchange rate for a currency"""
+        return self.rates.get(currency.upper(), 1.0)
+    
+    def update_rates(self, new_rates: Dict[str, float]):
+        """Update exchange rates (in production, call API)"""
+        self.rates.update(new_rates)
+        logger.info("Exchange rates updated")
 
 # ==================== ENHANCED HS CODE LOOKUP ====================
 
@@ -515,11 +544,345 @@ class HSCodeDatabase:
         
         return df
     
+    def load_from_csv(self, csv_path: str, import_to_db: bool = False, 
+                      replace_existing: bool = False) -> pd.DataFrame:
+        """
+        Load HS code data from CSV file
+        
+        Parameters:
+        - csv_path: Path to the harmonized-system.csv file
+        - import_to_db: If True, import loaded data into database
+        - replace_existing: If True, replace existing records (only if import_to_db=True)
+        
+        Returns:
+        - DataFrame with HS code data
+        
+        Expected CSV columns:
+        - hs_code: HS code (required)
+        - description: Product description (required)
+        - chapter: Chapter number/name (optional, will default to first 2 digits)
+        - duty_rate: Duty rate percentage (required)
+        - requirements: Special requirements (optional)
+        - keywords: Search keywords (optional)
+        """
+        try:
+            # Construct full path if relative
+            csv_file = Path(csv_path)
+            if not csv_file.is_absolute():
+                # Try relative to current directory, then data/ subdirectory
+                if not csv_file.exists():
+                    csv_file = Path('data') / csv_file.name
+                if not csv_file.exists():
+                    csv_file = Path(csv_path)
+            
+            if not csv_file.exists():
+                raise FileNotFoundError(f"CSV file not found: {csv_file}")
+            
+            logger.info(f"Loading HS code data from: {csv_file}")
+            
+            # Read CSV file
+            df = pd.read_csv(csv_file)
+            
+            # Normalize column names (handle variations)
+            column_mapping = {
+                'hscode': 'hs_code',
+                'hs_code': 'hs_code',
+                'HS Code': 'hs_code',
+                'HS_Code': 'hs_code',
+                'code': 'hs_code',
+                'description': 'description',
+                'Description': 'description',
+                'desc': 'description',
+                'section': 'section',
+                'Section': 'section',
+                'chapter': 'chapter',
+                'Chapter': 'chapter',
+                'duty_rate': 'duty_rate',
+                'duty rate': 'duty_rate',
+                'Duty Rate': 'duty_rate',
+                'requirements': 'requirements',
+                'Requirements': 'requirements',
+                'keywords': 'keywords',
+                'Keywords': 'keywords',
+                'parent': 'parent',
+                'level': 'level'
+            }
+            
+            # Normalize column names - strip whitespace and convert to lowercase for matching
+            df.columns = df.columns.str.strip()
+            original_columns = df.columns.tolist()
+            
+            # First, try direct mapping
+            for old_name, new_name in column_mapping.items():
+                if old_name in df.columns and new_name not in df.columns:
+                    df.rename(columns={old_name: new_name}, inplace=True)
+            
+            # If still not found, try case-insensitive matching
+            if 'hs_code' not in df.columns:
+                for col in df.columns:
+                    col_normalized = col.lower().replace(' ', '_').replace('-', '_')
+                    if col_normalized in ['hscode', 'hs_code', 'code']:
+                        df.rename(columns={col: 'hs_code'}, inplace=True)
+                        break
+            
+            if 'description' not in df.columns:
+                for col in df.columns:
+                    col_normalized = col.lower().replace(' ', '_').replace('-', '_')
+                    if col_normalized in ['description', 'desc']:
+                        df.rename(columns={col: 'description'}, inplace=True)
+                        break
+            
+            # Validate required columns
+            if 'hs_code' not in df.columns:
+                available_cols = ', '.join(original_columns)
+                raise ValueError(f"Could not find HS code column. Available columns: {available_cols}. Expected: 'hs_code', 'hscode', 'HS Code', or similar")
+            
+            if 'description' not in df.columns:
+                available_cols = ', '.join(original_columns)
+                raise ValueError(f"Could not find description column. Available columns: {available_cols}. Expected: 'description', 'Description', or similar")
+            
+            # Clean and standardize data
+            df['hs_code'] = df['hs_code'].astype(str).str.strip()
+            df['description'] = df['description'].astype(str).str.strip()
+            
+            # Remove rows with empty HS codes
+            df = df[df['hs_code'].notna() & (df['hs_code'] != '')]
+            
+            # Generate chapter from HS code or section if not provided
+            if 'chapter' not in df.columns:
+                if 'section' in df.columns:
+                    # Use section for chapter if available
+                    df['chapter'] = df['section'].astype(str) + ' - Section ' + df['section'].astype(str)
+                else:
+                    # Generate from first 2 digits of HS code
+                    df['chapter'] = df['hs_code'].str[:2] + ' - Chapter ' + df['hs_code'].str[:2]
+            
+            # Set default duty_rate if not provided
+            if 'duty_rate' not in df.columns:
+                df['duty_rate'] = 0.0
+            else:
+                df['duty_rate'] = pd.to_numeric(df['duty_rate'], errors='coerce').fillna(0.0)
+            
+            # Set default values for optional columns
+            if 'requirements' not in df.columns:
+                df['requirements'] = 'No special requirements'
+            else:
+                df['requirements'] = df['requirements'].fillna('No special requirements')
+            
+            if 'keywords' not in df.columns:
+                # Generate keywords from description
+                df['keywords'] = df['description'].str.lower().str.replace('[^a-z0-9\s]', ' ', regex=True)
+            else:
+                df['keywords'] = df['keywords'].fillna('')
+            
+            # Remove duplicates based on hs_code
+            initial_count = len(df)
+            df = df.drop_duplicates(subset=['hs_code'], keep='first')
+            if len(df) < initial_count:
+                logger.warning(f"Removed {initial_count - len(df)} duplicate HS codes")
+            
+            logger.info(f"Successfully loaded {len(df)} HS codes from CSV")
+            
+            # Import to database if requested
+            if import_to_db:
+                self._import_dataframe_to_db(df, replace_existing)
+            
+            return df
+            
+        except FileNotFoundError as e:
+            logger.error(f"File not found: {e}")
+            raise
+        except Exception as e:
+            logger.error(f"Error loading CSV: {e}")
+            raise
+    
+    def _import_dataframe_to_db(self, df: pd.DataFrame, replace_existing: bool = False):
+        """Import DataFrame into database"""
+        if not self.conn:
+            raise RuntimeError("Database connection not initialized")
+        
+        cursor = self.conn.cursor()
+        
+        if replace_existing:
+            cursor.execute("DELETE FROM hs_codes")
+            logger.info("Cleared existing HS codes from database")
+        
+        # Prepare data for insertion
+        records = []
+        for _, row in df.iterrows():
+            records.append((
+                str(row['hs_code']),
+                str(row['description']),
+                str(row.get('chapter', '')),
+                float(row.get('duty_rate', 0.0)),
+                str(row.get('requirements', 'No special requirements')),
+                str(row.get('keywords', ''))
+            ))
+        
+        # Insert records (ignore duplicates if not replacing)
+        if replace_existing:
+            cursor.executemany('''
+                INSERT INTO hs_codes (hs_code, description, chapter, duty_rate, requirements, keywords)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ''', records)
+        else:
+            cursor.executemany('''
+                INSERT OR IGNORE INTO hs_codes (hs_code, description, chapter, duty_rate, requirements, keywords)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ''', records)
+        
+        self.conn.commit()
+        logger.info(f"Imported {len(records)} HS codes into database")
+    
     def close(self):
         """Close database connection"""
         if self.conn:
             self.conn.close()
             logger.info("Database connection closed")
+
+
+# ==================== STANDALONE CSV LOADER FUNCTION ====================
+
+def load_hs_code_data(csv_path: str = 'data/harmonized-system.csv') -> pd.DataFrame:
+    """
+    Standalone function to load HS code data from CSV file
+    Can be used independently without database connection
+    
+    Parameters:
+    - csv_path: Path to the harmonized-system.csv file (default: 'data/harmonized-system.csv')
+    
+    Returns:
+    - DataFrame with HS code data
+    
+    Example:
+        from complete_hs_system import load_hs_code_data
+        df = load_hs_code_data('data/harmonized-system.csv')
+        print(df.head())
+    """
+    try:
+        # Construct full path
+        csv_file = Path(csv_path)
+        if not csv_file.is_absolute():
+            if not csv_file.exists():
+                csv_file = Path('data') / csv_file.name
+            if not csv_file.exists():
+                csv_file = Path(csv_path)
+        
+        if not csv_file.exists():
+            raise FileNotFoundError(f"CSV file not found: {csv_file}")
+        
+        logger.info(f"Loading HS code data from: {csv_file}")
+        
+        # Read CSV file
+        df = pd.read_csv(csv_file)
+        
+        # Normalize column names (handle variations)
+        column_mapping = {
+            'hscode': 'hs_code',
+            'hs_code': 'hs_code',
+            'HS Code': 'hs_code',
+            'HS_Code': 'hs_code',
+            'code': 'hs_code',
+            'description': 'description',
+            'Description': 'description',
+            'desc': 'description',
+            'section': 'section',
+            'Section': 'section',
+            'chapter': 'chapter',
+            'Chapter': 'chapter',
+            'duty_rate': 'duty_rate',
+            'duty rate': 'duty_rate',
+            'Duty Rate': 'duty_rate',
+            'requirements': 'requirements',
+            'Requirements': 'requirements',
+            'keywords': 'keywords',
+            'Keywords': 'keywords',
+            'parent': 'parent',
+            'level': 'level'
+        }
+        
+        # Normalize column names - strip whitespace and convert to lowercase for matching
+        df.columns = df.columns.str.strip()
+        original_columns = df.columns.tolist()
+        
+        # First, try direct mapping
+        for old_name, new_name in column_mapping.items():
+            if old_name in df.columns and new_name not in df.columns:
+                df.rename(columns={old_name: new_name}, inplace=True)
+        
+        # If still not found, try case-insensitive matching
+        if 'hs_code' not in df.columns:
+            for col in df.columns:
+                col_normalized = col.lower().replace(' ', '_').replace('-', '_')
+                if col_normalized in ['hscode', 'hs_code', 'code']:
+                    df.rename(columns={col: 'hs_code'}, inplace=True)
+                    break
+        
+        if 'description' not in df.columns:
+            for col in df.columns:
+                col_normalized = col.lower().replace(' ', '_').replace('-', '_')
+                if col_normalized in ['description', 'desc']:
+                    df.rename(columns={col: 'description'}, inplace=True)
+                    break
+        
+        # Validate required columns
+        if 'hs_code' not in df.columns:
+            available_cols = ', '.join(original_columns)
+            raise ValueError(f"Could not find HS code column. Available columns: {available_cols}. Expected: 'hs_code', 'hscode', 'HS Code', or similar")
+        
+        if 'description' not in df.columns:
+            available_cols = ', '.join(original_columns)
+            raise ValueError(f"Could not find description column. Available columns: {available_cols}. Expected: 'description', 'Description', or similar")
+        
+        # Clean and standardize data
+        df['hs_code'] = df['hs_code'].astype(str).str.strip()
+        df['description'] = df['description'].astype(str).str.strip()
+        
+        # Remove rows with empty HS codes
+        df = df[df['hs_code'].notna() & (df['hs_code'] != '')]
+        
+            # Generate chapter from HS code or section if not provided
+        if 'chapter' not in df.columns:
+            if 'section' in df.columns:
+                    # Use section for chapter if available
+                df['chapter'] = df['section'].astype(str) + ' - Section ' + df['section'].astype(str)
+            else:
+                    # Generate from first 2 digits of HS code
+                    df['chapter'] = df['hs_code'].str[:2] + ' - Chapter ' + df['hs_code'].str[:2]
+        
+        # Set default duty_rate if not provided
+        if 'duty_rate' not in df.columns:
+            df['duty_rate'] = 0.0
+        else:
+            df['duty_rate'] = pd.to_numeric(df['duty_rate'], errors='coerce').fillna(0.0)
+        
+        # Set default values for optional columns
+        if 'requirements' not in df.columns:
+            df['requirements'] = 'No special requirements'
+        else:
+            df['requirements'] = df['requirements'].fillna('No special requirements')
+        
+        if 'keywords' not in df.columns:
+            # Generate keywords from description
+            df['keywords'] = df['description'].str.lower().str.replace('[^a-z0-9\s]', ' ', regex=True)
+        else:
+            df['keywords'] = df['keywords'].fillna('')
+        
+        # Remove duplicates
+        initial_count = len(df)
+        df = df.drop_duplicates(subset=['hs_code'], keep='first')
+        if len(df) < initial_count:
+            logger.warning(f"Removed {initial_count - len(df)} duplicate HS codes")
+        
+        logger.info(f"Successfully loaded {len(df)} HS codes from CSV")
+        return df
+        
+    except FileNotFoundError as e:
+        logger.error(f"File not found: {e}")
+        raise
+    except Exception as e:
+        logger.error(f"Error loading CSV: {e}")
+        raise
 
 
 # ==================== REPORTING ENGINE ====================
@@ -1052,35 +1415,6 @@ if __name__ == "__main__":
     else:
         print("Goodbye!")
         sys.exit(0)
-        self.base_currency = 'USD'
-    
-    def convert(self, amount: float, from_curr: str, to_curr: str = 'USD') -> float:
-        """
-        Convert between currencies
-        Excel equivalent: =amount * VLOOKUP(from) / VLOOKUP(to)
-        """
-        try:
-            from_rate = self.rates.get(from_curr.upper(), 1.0)
-            to_rate = self.rates.get(to_curr.upper(), 1.0)
-            
-            # Convert to base currency first, then to target
-            usd_amount = amount / from_rate
-            converted = usd_amount * to_rate
-            
-            logger.info(f"Converted {amount} {from_curr} to {converted:.2f} {to_curr}")
-            return round(converted, 2)
-        except Exception as e:
-            logger.error(f"Currency conversion error: {e}")
-            return amount
-    
-    def get_rate(self, currency: str) -> float:
-        """Get exchange rate for a currency"""
-        return self.rates.get(currency.upper(), 1.0)
-    
-    def update_rates(self, new_rates: Dict[str, float]):
-        """Update exchange rates (in production, call API)"""
-        self.rates.update(new_rates)
-        logger.info("Exchange rates updated")
 
 
 

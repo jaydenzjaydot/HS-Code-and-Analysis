@@ -11,7 +11,7 @@ import pandas as pd
 from datetime import datetime
 
 # Import from the main system
-# from complete_hs_system import HSCodeDatabase, ReportGenerator
+from complete_hs_system import HSCodeDatabase, ReportGenerator, load_hs_code_data
 
 
 class HSCodeGUI:
@@ -25,9 +25,9 @@ class HSCodeGUI:
         self.root.title("HS Code Analysis System")
         self.root.geometry("1200x800")
         
-        # Initialize database (uncomment when running with main system)
-        # self.db = HSCodeDatabase()
-        # self.reporter = ReportGenerator(self.db)
+        # Initialize database
+        self.db = HSCodeDatabase()
+        self.reporter = ReportGenerator(self.db)
         
         self.setup_ui()
     
@@ -62,6 +62,11 @@ class HSCodeGUI:
         self.dash_tab = ttk.Frame(notebook)
         notebook.add(self.dash_tab, text="Dashboard")
         self.create_dashboard_tab()
+        
+        # Tab 6: Data Import
+        self.import_tab = ttk.Frame(notebook)
+        notebook.add(self.import_tab, text="Import Data")
+        self.create_import_tab()
     
     def create_search_tab(self):
         """Search HS codes tab"""
@@ -303,17 +308,23 @@ class HSCodeGUI:
         for item in self.search_tree.get_children():
             self.search_tree.delete(item)
         
-        # Perform search (replace with actual database call)
-        # results = self.db.search_by_keyword(search_term, self.fuzzy_var.get())
-        
-        # Sample results for demonstration
-        sample_results = [
-            ('8471.30', 'Portable automatic data processing machines', '84 - Machinery', '0%'),
-            ('8471.41', 'Automatic data processing machines with CPU', '84 - Machinery', '0%')
-        ]
-        
-        for result in sample_results:
-            self.search_tree.insert('', 'end', values=result)
+        # Perform search using database
+        try:
+            results = self.db.search_by_keyword(search_term, self.fuzzy_var.get())
+            
+            if not results.empty:
+                # Display results
+                for _, row in results.iterrows():
+                    hs_code = row['hs_code']
+                    description = row['description']
+                    chapter = row.get('chapter', 'N/A')
+                    duty_rate = f"{row.get('duty_rate', 0)}%"
+                    
+                    self.search_tree.insert('', 'end', values=(hs_code, description, chapter, duty_rate))
+            else:
+                messagebox.showinfo("No Results", f"No HS codes found matching '{search_term}'")
+        except Exception as e:
+            messagebox.showerror("Search Error", f"Error performing search: {str(e)}")
     
     def view_code_details(self, event):
         """View detailed information about selected code"""
@@ -321,7 +332,23 @@ class HSCodeGUI:
         if selection:
             item = self.search_tree.item(selection[0])
             hs_code = item['values'][0]
-            messagebox.showinfo("Code Details", f"Viewing details for: {hs_code}")
+            
+            # Get full details from database
+            try:
+                details = self.db.get_code_details(hs_code)
+                if details:
+                    detail_text = f"""
+HS Code: {details['hs_code']}
+Description: {details['description']}
+Chapter: {details['chapter']}
+Duty Rate: {details['duty_rate']}%
+Requirements: {details.get('requirements', 'N/A')}
+                    """
+                    messagebox.showinfo("Code Details", detail_text)
+                else:
+                    messagebox.showinfo("Code Details", f"Details not found for: {hs_code}")
+            except Exception as e:
+                messagebox.showerror("Error", f"Error retrieving details: {str(e)}")
     
     def calculate_duty(self):
         """Calculate import duty"""
@@ -336,29 +363,27 @@ class HSCodeGUI:
         try:
             value = float(value_str)
             
-            # Calculate duty (replace with actual database call)
-            # duty_result = self.db.calculate_duty(hs_code, value, currency)
+            # Calculate duty using database
+            duty_result = self.db.calculate_duty(hs_code, value, currency)
             
-            # Sample calculation
-            duty_rate = 12.5
-            duty_amount = value * (duty_rate / 100)
-            total = value + duty_amount
+            if 'error' in duty_result:
+                messagebox.showerror("Error", duty_result['error'])
+                return
             
             result_text = f"""
 DUTY CALCULATION RESULTS
 ========================
 
-HS Code: {hs_code}
-Description: Sample product description
+HS Code: {duty_result['hs_code']}
+Description: {duty_result['description']}
 
-Declared Value: {value:,.2f} {currency}
-Duty Rate: {duty_rate}%
-Duty Amount: {duty_amount:,.2f} {currency}
-Total Value: {total:,.2f} {currency}
+Declared Value: {duty_result['declared_value']:,.2f} {duty_result['currency']}
+Duty Rate: {duty_result['duty_rate']}
+Duty Amount: {duty_result['duty_amount']:,.2f} {duty_result['currency']}
+Total Value: {duty_result['total_value']:,.2f} {duty_result['currency']}
 
 Requirements:
-- Sample requirement 1
-- Sample requirement 2
+{duty_result.get('requirements', 'No special requirements')}
             """
             
             self.calc_result_text.delete('1.0', 'end')
@@ -387,10 +412,13 @@ Requirements:
         try:
             value = float(decl_data['declared_value'])
             
-            # Submit to database (replace with actual call)
-            # success, message = self.db.add_declaration(decl_data)
+            # Submit to database
+            success, message = self.db.add_declaration(decl_data)
             
-            messagebox.showinfo("Success", "Declaration submitted successfully!")
+            if success:
+                messagebox.showinfo("Success", message)
+            else:
+                messagebox.showerror("Error", message)
             
             # Clear form
             for entry in self.decl_entries.values():
@@ -407,17 +435,24 @@ Requirements:
         for item in self.decl_tree.get_children():
             self.decl_tree.delete(item)
         
-        # Load from database (replace with actual call)
-        # declarations = self.db.get_declarations()
-        
-        # Sample data
-        sample_decl = [
-            ('DEC-2026-001', '8471.30', '$25,000', '45', 'Approved'),
-            ('DEC-2026-002', '0901.21', '$8,000', '28', 'Approved')
-        ]
-        
-        for decl in sample_decl:
-            self.decl_tree.insert('', 'end', values=decl)
+        # Load from database
+        try:
+            declarations = self.db.get_declarations()
+            
+            if not declarations.empty:
+                for _, row in declarations.iterrows():
+                    decl_num = row['declaration_number']
+                    hs_code = row['hs_code']
+                    value = f"${row['declared_value']:,.2f}"
+                    risk = str(int(row.get('risk_score', 0)))
+                    status = row.get('status', 'pending').title()
+                    
+                    self.decl_tree.insert('', 'end', values=(decl_num, hs_code, value, risk, status))
+            else:
+                # Show message if no declarations
+                pass
+        except Exception as e:
+            messagebox.showerror("Error", f"Error loading declarations: {str(e)}")
     
     def generate_monthly_report(self):
         """Generate monthly trade report"""
@@ -427,13 +462,17 @@ Requirements:
         try:
             filename = f"trade_report_{year}_{month}.xlsx"
             
-            # Generate report (replace with actual call)
-            # success, message = self.reporter.generate_monthly_report(
-            #     int(year), int(month), filename
-            # )
+            # Generate report
+            success, message = self.reporter.generate_monthly_report(
+                int(year), int(month), filename
+            )
             
-            self.report_status.config(text=f"✓ Report generated: {filename}")
-            messagebox.showinfo("Success", f"Report saved to {filename}")
+            if success:
+                self.report_status.config(text=f"✓ Report generated: {filename}")
+                messagebox.showinfo("Success", message)
+            else:
+                self.report_status.config(text=f"✗ Error: {message}")
+                messagebox.showerror("Error", message)
             
         except Exception as e:
             messagebox.showerror("Error", f"Failed to generate report: {str(e)}")
@@ -446,11 +485,16 @@ Requirements:
         )
         
         if filename:
-            # Export (replace with actual call)
-            # declarations = self.db.get_declarations()
-            # declarations.to_csv(filename, index=False)
-            
-            messagebox.showinfo("Success", f"Data exported to {filename}")
+            # Export
+            try:
+                declarations = self.db.get_declarations()
+                if not declarations.empty:
+                    declarations.to_csv(filename, index=False)
+                    messagebox.showinfo("Success", f"Data exported to {filename}")
+                else:
+                    messagebox.showwarning("No Data", "No declarations to export")
+            except Exception as e:
+                messagebox.showerror("Error", f"Error exporting data: {str(e)}")
     
     def export_statistics(self):
         """Export statistics to CSV"""
@@ -464,34 +508,164 @@ Requirements:
     
     def refresh_dashboard(self):
         """Refresh dashboard metrics"""
-        # Get dashboard data (replace with actual call)
-        # dashboard = self.reporter.generate_dashboard_data()
-        
-        # Update metrics (sample data)
-        self.metric_labels['total_decl'].config(text="156")
-        self.metric_labels['total_value'].config(text="$2.5M")
-        self.metric_labels['total_duty'].config(text="$187K")
-        self.metric_labels['avg_risk'].config(text="42.3")
-        
-        # Update risk distribution
-        risk_text = """
+        # Get dashboard data
+        try:
+            dashboard = self.reporter.generate_dashboard_data()
+            
+            if 'error' not in dashboard:
+                # Update metrics
+                self.metric_labels['total_decl'].config(text=str(dashboard['total_declarations']))
+                self.metric_labels['total_value'].config(text=f"${dashboard['total_value']/1e6:.2f}M")
+                self.metric_labels['total_duty'].config(text=f"${dashboard['total_duty']/1e3:.0f}K")
+                self.metric_labels['avg_risk'].config(text=f"{dashboard['avg_risk_score']:.1f}")
+                
+                # Update risk distribution
+                risk_dist = dashboard.get('risk_distribution', {})
+                risk_text = f"""
 RISK DISTRIBUTION
 =================
 
-Low Risk (0-40):      89 declarations (57%)
-Medium Risk (41-70):  54 declarations (35%)
-High Risk (71-100):   13 declarations (8%)
+Low Risk (0-40):      {risk_dist.get('Low (0-40)', 0)} declarations
+Medium Risk (41-70):  {risk_dist.get('Medium (41-70)', 0)} declarations
+High Risk (71-100):   {risk_dist.get('High (71-100)', 0)} declarations
 
 TOP ORIGIN COUNTRIES
 ====================
-China (CN):    45 declarations
-USA (US):      32 declarations
-Germany (DE):  24 declarations
-Brazil (BR):   18 declarations
-        """
+"""
+                top_countries = dashboard.get('top_countries', {})
+                for country, count in list(top_countries.items())[:10]:
+                    risk_text += f"{country}:    {count} declarations\n"
+                
+                self.risk_text.delete('1.0', 'end')
+                self.risk_text.insert('1.0', risk_text)
+            else:
+                self.metric_labels['total_decl'].config(text="0")
+                self.metric_labels['total_value'].config(text="$0")
+                self.metric_labels['total_duty'].config(text="$0")
+                self.metric_labels['avg_risk'].config(text="0")
+                self.risk_text.delete('1.0', 'end')
+                self.risk_text.insert('1.0', "No data available")
+        except Exception as e:
+            messagebox.showerror("Error", f"Error refreshing dashboard: {str(e)}")
+    
+    def create_import_tab(self):
+        """Data import tab for loading HS codes from CSV"""
         
-        self.risk_text.delete('1.0', 'end')
-        self.risk_text.insert('1.0', risk_text)
+        import_frame = ttk.LabelFrame(self.import_tab, text="Import HS Code Data from CSV", padding=20)
+        import_frame.pack(fill='both', expand=True, padx=10, pady=10)
+        
+        # File selection
+        file_frame = ttk.Frame(import_frame)
+        file_frame.pack(fill='x', pady=10)
+        
+        ttk.Label(file_frame, text="CSV File Path:", font=('Arial', 10)).pack(side='left', padx=5)
+        self.import_file_entry = ttk.Entry(file_frame, width=50, font=('Arial', 10))
+        self.import_file_entry.insert(0, 'data/harmonized-system.csv')
+        self.import_file_entry.pack(side='left', padx=5, fill='x', expand=True)
+        
+        ttk.Button(file_frame, text="Browse...", command=self.browse_csv_file).pack(side='left', padx=5)
+        
+        # Options
+        options_frame = ttk.LabelFrame(import_frame, text="Import Options", padding=10)
+        options_frame.pack(fill='x', pady=10)
+        
+        self.import_to_db_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(options_frame, text="Import to Database", 
+                       variable=self.import_to_db_var).pack(anchor='w', pady=5)
+        
+        self.replace_existing_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(options_frame, text="Replace Existing Records", 
+                       variable=self.replace_existing_var).pack(anchor='w', pady=5)
+        
+        # Import button
+        ttk.Button(import_frame, text="Load and Import Data", 
+                  command=self.import_csv_data, 
+                  style='Accent.TButton').pack(pady=20)
+        
+        # Results display
+        results_frame = ttk.LabelFrame(import_frame, text="Import Results", padding=10)
+        results_frame.pack(fill='both', expand=True, pady=10)
+        
+        self.import_result_text = tk.Text(results_frame, height=15, font=('Courier', 10))
+        self.import_result_text.pack(fill='both', expand=True)
+        
+        # Scrollbar for results
+        scrollbar = ttk.Scrollbar(results_frame, orient='vertical', 
+                                 command=self.import_result_text.yview)
+        self.import_result_text.configure(yscrollcommand=scrollbar.set)
+    
+    def browse_csv_file(self):
+        """Browse for CSV file"""
+        filename = filedialog.askopenfilename(
+            title="Select HS Code CSV File",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+        if filename:
+            self.import_file_entry.delete(0, 'end')
+            self.import_file_entry.insert(0, filename)
+    
+    def import_csv_data(self):
+        """Import HS code data from CSV"""
+        csv_path = self.import_file_entry.get()
+        
+        if not csv_path:
+            messagebox.showwarning("Input Required", "Please specify a CSV file path")
+            return
+        
+        try:
+            # Clear previous results
+            self.import_result_text.delete('1.0', 'end')
+            self.import_result_text.insert('1.0', "Loading data from CSV...\n\n")
+            self.root.update()
+            
+            # Load data using the function from complete_hs_system
+            if self.import_to_db_var.get():
+                # Load and import to database
+                df = self.db.load_from_csv(
+                    csv_path, 
+                    import_to_db=True,
+                    replace_existing=self.replace_existing_var.get()
+                )
+                import_status = "✓ Imported to database"
+            else:
+                # Load without importing to database
+                df = load_hs_code_data(csv_path)
+                import_status = "Loaded (not imported to database)"
+            
+            result_text = f"""
+IMPORT RESULTS
+==============
+
+File: {csv_path}
+Status: {import_status}
+
+Data Summary:
+- Total Records: {len(df)}
+- Columns: {', '.join(df.columns.tolist())}
+
+First 10 Records:
+{df.head(10).to_string()}
+
+Statistics:
+{df.describe().to_string() if len(df.select_dtypes(include=['number']).columns) > 0 else 'No numeric columns'}
+
+To use this data:
+1. If import_to_db was checked, data is now in the database
+2. You can search for HS codes in the Search tab
+3. Use this data for analytics in the Advanced Analytics module
+4. Refresh the Search tab to see the new data
+            """
+            
+            self.import_result_text.delete('1.0', 'end')
+            self.import_result_text.insert('1.0', result_text)
+            
+            messagebox.showinfo("Success", f"Successfully loaded {len(df)} records from CSV\n{import_status}")
+            
+        except Exception as e:
+            error_msg = f"Error importing data:\n{str(e)}"
+            self.import_result_text.delete('1.0', 'end')
+            self.import_result_text.insert('1.0', error_msg)
+            messagebox.showerror("Import Error", error_msg)
 
 
 # ==================== RUN GUI ====================
@@ -500,6 +674,14 @@ def run_gui():
     """Launch the GUI application"""
     root = tk.Tk()
     app = HSCodeGUI(root)
+    
+    # Clean up database connection when window closes
+    def on_closing():
+        if hasattr(app, 'db'):
+            app.db.close()
+        root.destroy()
+    
+    root.protocol("WM_DELETE_WINDOW", on_closing)
     root.mainloop()
 
 

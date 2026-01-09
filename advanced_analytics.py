@@ -10,8 +10,13 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from datetime import datetime, timedelta
+from pathlib import Path
 import warnings
 warnings.filterwarnings('ignore')
+
+# Import CSV loader function from main system
+# Uncomment when running with main system:
+# from complete_hs_system import load_hs_code_data
 
 # Set style
 sns.set_style("whitegrid")
@@ -481,6 +486,104 @@ class TradeAnalytics:
         print("=" * 60)
 
 
+# ==================== HS CODE DATA ANALYTICS ====================
+
+def analyze_hs_code_data(csv_path: str = 'data/harmonized-system.csv'):
+    """
+    Load and analyze HS code data from CSV file
+    
+    Parameters:
+    - csv_path: Path to harmonized-system.csv file
+    
+    Example:
+        from advanced_analytics import analyze_hs_code_data
+        analyze_hs_code_data('data/harmonized-system.csv')
+    """
+    try:
+        print("=" * 80)
+        print(" HS CODE DATA ANALYSIS")
+        print("=" * 80)
+        print()
+        
+        # Load HS code data
+        # Option 1: Using standalone function (recommended)
+        # from complete_hs_system import load_hs_code_data
+        # df = load_hs_code_data(csv_path)
+        
+        # Option 2: Direct pandas read (if CSV structure is known)
+        csv_file = Path(csv_path)
+        if not csv_file.exists():
+            csv_file = Path('data') / csv_file.name
+        
+        if not csv_file.exists():
+            print(f"Error: CSV file not found: {csv_path}")
+            print("Please ensure the file exists at data/harmonized-system.csv")
+            return None
+        
+        print(f"Loading HS code data from: {csv_file}")
+        df = pd.read_csv(csv_file)
+        
+        # Basic statistics
+        print(f"\n✓ Loaded {len(df)} HS codes")
+        print(f"✓ Columns: {', '.join(df.columns.tolist())}")
+        print()
+        
+        # Display summary
+        print("DATA SUMMARY")
+        print("-" * 80)
+        print(df.head(10))
+        print()
+        
+        # Analyze duty rates if available
+        if 'duty_rate' in df.columns:
+            print("DUTY RATE ANALYSIS")
+            print("-" * 80)
+            print(f"Average Duty Rate: {df['duty_rate'].mean():.2f}%")
+            print(f"Min Duty Rate: {df['duty_rate'].min():.2f}%")
+            print(f"Max Duty Rate: {df['duty_rate'].max():.2f}%")
+            print(f"Zero Duty Items: {(df['duty_rate'] == 0).sum()} ({(df['duty_rate'] == 0).sum()/len(df)*100:.1f}%)")
+            print()
+        
+        # Analyze by chapter if available
+        if 'chapter' in df.columns:
+            print("CHAPTER DISTRIBUTION")
+            print("-" * 80)
+            chapter_counts = df['chapter'].value_counts().head(10)
+            print(chapter_counts)
+            print()
+        
+        # Create analytics instance for visualization
+        if len(df) > 0:
+            print("Generating visualizations...")
+            # Note: TradeAnalytics expects declaration data, but we can adapt it
+            # For HS code data analysis, you might want to create separate visualizations
+            
+            # Example: Plot duty rate distribution
+            if 'duty_rate' in df.columns:
+                plt.figure(figsize=(12, 6))
+                df['duty_rate'].hist(bins=30, edgecolor='black')
+                plt.title('Duty Rate Distribution', fontsize=14, fontweight='bold')
+                plt.xlabel('Duty Rate (%)')
+                plt.ylabel('Frequency')
+                plt.grid(True, alpha=0.3)
+                plt.tight_layout()
+                plt.savefig('analytics_output/hs_code_duty_distribution.png', dpi=300, bbox_inches='tight')
+                print("✓ Saved duty rate distribution chart")
+                plt.close()
+        
+        print("\n" + "=" * 80)
+        print(" ANALYSIS COMPLETE")
+        print("=" * 80)
+        
+        return df
+        
+    except Exception as e:
+        print(f"Error analyzing HS code data: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
+
+
 # ==================== USAGE EXAMPLE ====================
 
 def demonstrate_analytics():
@@ -570,4 +673,11 @@ def demonstrate_analytics():
 
 
 if __name__ == "__main__":
-    demonstrate_analytics()
+    import sys
+    
+    if len(sys.argv) > 1 and sys.argv[1] == '--hs-codes':
+        # Analyze HS code data from CSV
+        analyze_hs_code_data('data/harmonized-system.csv')
+    else:
+        # Run standard analytics demonstration
+        demonstrate_analytics()
